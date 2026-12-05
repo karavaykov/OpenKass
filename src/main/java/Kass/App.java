@@ -55,8 +55,8 @@ public class App {
     private static void BDConnect() throws SQLException {
         CashierDB cashierDB = new CashierDB("TestDB");
         connection = cashierDB.getConnection();
-
-
+        // Переводим существующие пароли в хеши до начала авторизации.
+        new UsersDB(connection).migrateLegacyPasswords();
     }
 
 
