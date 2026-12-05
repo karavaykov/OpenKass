@@ -95,27 +95,29 @@ public class UsersDB {
      * Вызывается при запуске приложения до показа формы авторизации.
      */
     public void migrateLegacyPasswords() throws SQLException {
+        List<String[]> legacyPasswords = new ArrayList<>();
         String selectSql = "SELECT id, password FROM Users";
         try (Statement statement = connection.createStatement();
              ResultSet rs = statement.executeQuery(selectSql)) {
             while (rs.next()) {
-                int id = rs.getInt("id");
                 String storedPassword = rs.getString("password");
-                if (storedPassword == null || storedPassword.startsWith(HASH_PREFIX + "$")) {
-                    continue;
-                }
-
-                String upgradedHash = hashPassword(storedPassword.toCharArray());
-                try (PreparedStatement update = connection.prepareStatement(
-                        "UPDATE Users SET password = ? WHERE id = ? AND password = ?")) {
-                    update.setString(1, upgradedHash);
-                    update.setInt(2, id);
-                    update.setString(3, storedPassword);
-                    update.executeUpdate();
+                if (storedPassword != null && !storedPassword.startsWith(HASH_PREFIX + "$")) {
+                    legacyPasswords.add(new String[]{String.valueOf(rs.getInt("id")), storedPassword});
                 }
             }
         }
-        logger.info("Проверка и миграция старых паролей завершена.");
+
+        String updateSql = "UPDATE Users SET password = ? WHERE id = ? AND password = ?";
+        try (PreparedStatement update = connection.prepareStatement(updateSql)) {
+            for (String[] legacy : legacyPasswords) {
+                update.setString(1, hashPassword(legacy[1].toCharArray()));
+                update.setInt(2, Integer.parseInt(legacy[0]));
+                update.setString(3, legacy[1]);
+                update.addBatch();
+            }
+            update.executeBatch();
+        }
+        logger.info("Проверка и миграция старых паролей завершена. Обновлено записей: {}", legacyPasswords.size());
     }
 
     public List<User> getAllUsers() throws SQLException {
