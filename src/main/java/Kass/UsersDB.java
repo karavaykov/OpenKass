@@ -56,33 +56,17 @@ public class UsersDB {
                     return false;
                 }
 
-                int userId = rs.getInt("id");
                 String storedPassword = rs.getString("password");
                 if (storedPassword == null) {
                     return false;
                 }
 
-                if (storedPassword.startsWith(HASH_PREFIX + "$")) {
-                    return verifyPassword(password, storedPassword);
-                }
-
-                // Совместимость с существующими базами, где пароль был открытым.
-                if (!MessageDigest.isEqual(
-                        new String(password).getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                        storedPassword.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+                // Открытые пароли мигрируются при запуске приложения.
+                // Авторизация принимает только записи с корректным хешем.
+                if (!storedPassword.startsWith(HASH_PREFIX + "$")) {
                     return false;
                 }
-
-                String upgradedHash = hashPassword(password);
-                try (PreparedStatement update = connection.prepareStatement(
-                        "UPDATE Users SET password = ? WHERE id = ? AND password = ?")) {
-                    update.setString(1, upgradedHash);
-                    update.setInt(2, userId);
-                    update.setString(3, storedPassword);
-                    update.executeUpdate();
-                }
-                logger.info("Пароль пользователя {} переведён на защищённое хранение.", username);
-                return true;
+                return verifyPassword(password, storedPassword);
             }
         } catch (SQLException e) {
             logger.error("Ошибка при проверке пароля пользователя {}: {}", username, e.getMessage(), e);
@@ -110,10 +94,15 @@ public class UsersDB {
         String updateSql = "UPDATE Users SET password = ? WHERE id = ? AND password = ?";
         try (PreparedStatement update = connection.prepareStatement(updateSql)) {
             for (String[] legacy : legacyPasswords) {
-                update.setString(1, hashPassword(legacy[1].toCharArray()));
-                update.setInt(2, Integer.parseInt(legacy[0]));
-                update.setString(3, legacy[1]);
-                update.addBatch();
+                char[] legacyPassword = legacy[1].toCharArray();
+                try {
+                    update.setString(1, hashPassword(legacyPassword));
+                    update.setInt(2, Integer.parseInt(legacy[0]));
+                    update.setString(3, legacy[1]);
+                    update.addBatch();
+                } finally {
+                    java.util.Arrays.fill(legacyPassword, '\0');
+                }
             }
             update.executeBatch();
         }
