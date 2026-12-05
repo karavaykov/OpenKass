@@ -90,6 +90,34 @@ public class UsersDB {
         }
     }
 
+    /**
+     * Однократно переводит все существующие открытые пароли на PBKDF2-хеши.
+     * Вызывается при запуске приложения до показа формы авторизации.
+     */
+    public void migrateLegacyPasswords() throws SQLException {
+        String selectSql = "SELECT id, password FROM Users";
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(selectSql)) {
+            while (rs.next()) {
+                int id = rs.getInt("id");
+                String storedPassword = rs.getString("password");
+                if (storedPassword == null || storedPassword.startsWith(HASH_PREFIX + "$")) {
+                    continue;
+                }
+
+                String upgradedHash = hashPassword(storedPassword.toCharArray());
+                try (PreparedStatement update = connection.prepareStatement(
+                        "UPDATE Users SET password = ? WHERE id = ? AND password = ?")) {
+                    update.setString(1, upgradedHash);
+                    update.setInt(2, id);
+                    update.setString(3, storedPassword);
+                    update.executeUpdate();
+                }
+            }
+        }
+        logger.info("Проверка и миграция старых паролей завершена.");
+    }
+
     public List<User> getAllUsers() throws SQLException {
         List<User> users = new ArrayList<>();
         String sql = "SELECT id, username, role FROM Users";
