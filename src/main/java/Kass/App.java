@@ -94,7 +94,7 @@ public class App {
             try {
                 return users.authenticate(login, password);
             } finally {
-                Arrays.fill(password, '\\0');
+                Arrays.fill(password, '\0');
             }
         }
         return false;
