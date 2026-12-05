@@ -9,6 +9,9 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -98,6 +101,39 @@ class UsersDBTest {
         insertUser("malformed", "pbkdf2-sha256$not-a-number$invalid$invalid");
 
         assertFalse(usersDB.authenticate("malformed", "password".toCharArray()));
+    }
+
+    @Test
+    void migrationRemovesOldPasswordTextFromDatabaseFile() throws Exception {
+        Path databaseFile = Files.createTempFile("openkass-migration-", ".db");
+        String legacyPassword = "legacy-password-to-remove";
+        try {
+            try (Connection fileConnection = DriverManager.getConnection("jdbc:sqlite:" + databaseFile);
+                 Statement statement = fileConnection.createStatement()) {
+                statement.execute("""
+                        CREATE TABLE Users (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            username TEXT NOT NULL UNIQUE,
+                            password TEXT NOT NULL,
+                            role TEXT NOT NULL
+                        )
+                        """);
+                try (PreparedStatement insert = fileConnection.prepareStatement(
+                        "INSERT INTO Users (username, password, role) VALUES (?, ?, ?)")) {
+                    insert.setString(1, "file-user");
+                    insert.setString(2, legacyPassword);
+                    insert.setString(3, "User");
+                    insert.executeUpdate();
+                }
+                new UsersDB(fileConnection).migrateLegacyPasswords();
+            }
+
+            String databaseContents = new String(Files.readAllBytes(databaseFile), StandardCharsets.ISO_8859_1);
+            assertFalse(databaseContents.contains(legacyPassword),
+                    "После VACUUM открытый пароль не должен оставаться в файле базы данных");
+        } finally {
+            Files.deleteIfExists(databaseFile);
+        }
     }
 
     @Test
