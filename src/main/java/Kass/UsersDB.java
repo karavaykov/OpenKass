@@ -71,6 +71,21 @@ public class UsersDB {
      * Вызывается при запуске приложения до показа формы авторизации.
      */
     public void migrateLegacyPasswords() throws SQLException {
+        if (!connection.getAutoCommit()) {
+            throw new SQLException("Миграция паролей требует соединения с включённым auto-commit.");
+        }
+
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE IF NOT EXISTS AppMigrations "
+                    + "(migration TEXT PRIMARY KEY NOT NULL)");
+            statement.execute("PRAGMA secure_delete = ON");
+        }
+
+        if (isPasswordMigrationCompleted()) {
+            logger.info("Миграция паролей уже выполнена ранее.");
+            return;
+        }
+
         List<LegacyPassword> legacyPasswords = new ArrayList<>();
         String selectSql = "SELECT id, password FROM Users";
         try (Statement statement = connection.createStatement();
@@ -98,8 +113,31 @@ public class UsersDB {
             }
             update.executeBatch();
         }
+
+        // VACUUM пересоздаёт файл SQLite и удаляет старые страницы,
+        // в которых могли сохраниться прежние открытые пароли.
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("VACUUM");
+        }
+
+        try (PreparedStatement marker = connection.prepareStatement(
+                "INSERT INTO AppMigrations (migration) VALUES (?)")) {
+            marker.setString(1, "password_hashing_v1");
+            marker.executeUpdate();
+        }
+
         logger.info("Проверка и миграция старых паролей завершена. Обновлено записей: {}",
                 legacyPasswords.size());
+    }
+
+    private boolean isPasswordMigrationCompleted() throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT 1 FROM AppMigrations WHERE migration = ?")) {
+            statement.setString(1, "password_hashing_v1");
+            try (ResultSet rs = statement.executeQuery()) {
+                return rs.next();
+            }
+        }
     }
 
     private record LegacyPassword(int id, String password) { }
