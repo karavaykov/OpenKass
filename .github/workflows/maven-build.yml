@@ -35,6 +35,8 @@ jobs:
       - name: Update bundled database with hashed passwords
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         run: |
+          git fetch origin "${GITHUB_HEAD_REF}"
+          git reset --hard FETCH_HEAD
           cp target/migrated-TestDB.db TestDB.db
           if git diff --quiet -- TestDB.db; then
             echo "Sample database already contains password hashes."
