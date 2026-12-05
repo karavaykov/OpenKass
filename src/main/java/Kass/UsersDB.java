@@ -10,6 +10,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.sql.*;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 
@@ -43,12 +44,9 @@ public class UsersDB {
         }
     }
 
-    /**
-     * Проверяет пароль. При успешном входе со старым открытым паролем
-     * автоматически заменяет его на PBKDF2-хеш.
-     */
+    /** Проверяет пароль по сохранённому PBKDF2-хешу. */
     public boolean authenticate(String username, char[] password) throws SQLException {
-        String sql = "SELECT id, password FROM Users WHERE username = ?";
+        String sql = "SELECT password FROM Users WHERE username = ?";
         try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
             pstmt.setString(1, username);
             try (ResultSet rs = pstmt.executeQuery()) {
@@ -57,13 +55,7 @@ public class UsersDB {
                 }
 
                 String storedPassword = rs.getString("password");
-                if (storedPassword == null) {
-                    return false;
-                }
-
-                // Открытые пароли мигрируются при запуске приложения.
-                // Авторизация принимает только записи с корректным хешем.
-                if (!storedPassword.startsWith(HASH_PREFIX + "$")) {
+                if (storedPassword == null || !storedPassword.startsWith(HASH_PREFIX + "$")) {
                     return false;
                 }
                 return verifyPassword(password, storedPassword);
@@ -75,39 +67,42 @@ public class UsersDB {
     }
 
     /**
-     * Однократно переводит все существующие открытые пароли на PBKDF2-хеши.
+     * Однократно переводит существующие открытые пароли на PBKDF2-хеши.
      * Вызывается при запуске приложения до показа формы авторизации.
      */
     public void migrateLegacyPasswords() throws SQLException {
-        List<String[]> legacyPasswords = new ArrayList<>();
+        List<LegacyPassword> legacyPasswords = new ArrayList<>();
         String selectSql = "SELECT id, password FROM Users";
         try (Statement statement = connection.createStatement();
              ResultSet rs = statement.executeQuery(selectSql)) {
             while (rs.next()) {
                 String storedPassword = rs.getString("password");
                 if (storedPassword != null && !storedPassword.startsWith(HASH_PREFIX + "$")) {
-                    legacyPasswords.add(new String[]{String.valueOf(rs.getInt("id")), storedPassword});
+                    legacyPasswords.add(new LegacyPassword(rs.getInt("id"), storedPassword));
                 }
             }
         }
 
         String updateSql = "UPDATE Users SET password = ? WHERE id = ? AND password = ?";
         try (PreparedStatement update = connection.prepareStatement(updateSql)) {
-            for (String[] legacy : legacyPasswords) {
-                char[] legacyPassword = legacy[1].toCharArray();
+            for (LegacyPassword legacy : legacyPasswords) {
+                char[] legacyPassword = legacy.password().toCharArray();
                 try {
                     update.setString(1, hashPassword(legacyPassword));
-                    update.setInt(2, Integer.parseInt(legacy[0]));
-                    update.setString(3, legacy[1]);
+                    update.setInt(2, legacy.id());
+                    update.setString(3, legacy.password());
                     update.addBatch();
                 } finally {
-                    java.util.Arrays.fill(legacyPassword, '\0');
+                    Arrays.fill(legacyPassword, '\0');
                 }
             }
             update.executeBatch();
         }
-        logger.info("Проверка и миграция старых паролей завершена. Обновлено записей: {}", legacyPasswords.size());
+        logger.info("Проверка и миграция старых паролей завершена. Обновлено записей: {}",
+                legacyPasswords.size());
     }
+
+    private record LegacyPassword(int id, String password) { }
 
     public List<User> getAllUsers() throws SQLException {
         List<User> users = new ArrayList<>();
@@ -191,14 +186,25 @@ public class UsersDB {
 
     private static String hashPassword(char[] password) {
         byte[] salt = new byte[SALT_BYTES];
+        byte[] hash = null;
         RANDOM.nextBytes(salt);
-        byte[] hash = deriveKey(password, salt, ITERATIONS);
-        return HASH_PREFIX + "$" + ITERATIONS + "$"
-                + Base64.getEncoder().withoutPadding().encodeToString(salt) + "$"
-                + Base64.getEncoder().withoutPadding().encodeToString(hash);
+        try {
+            hash = deriveKey(password, salt, ITERATIONS);
+            return HASH_PREFIX + "$" + ITERATIONS + "$"
+                    + Base64.getEncoder().withoutPadding().encodeToString(salt) + "$"
+                    + Base64.getEncoder().withoutPadding().encodeToString(hash);
+        } finally {
+            Arrays.fill(salt, (byte) 0);
+            if (hash != null) {
+                Arrays.fill(hash, (byte) 0);
+            }
+        }
     }
 
     private static boolean verifyPassword(char[] password, String storedHash) {
+        byte[] salt = null;
+        byte[] expectedHash = null;
+        byte[] actualHash = null;
         try {
             String[] parts = storedHash.split("\\$", -1);
             if (parts.length != 4 || !HASH_PREFIX.equals(parts[0])) {
@@ -208,15 +214,19 @@ public class UsersDB {
             if (iterations < 100_000 || iterations > 2_000_000) {
                 return false;
             }
-            byte[] salt = Base64.getDecoder().decode(parts[2]);
-            byte[] expectedHash = Base64.getDecoder().decode(parts[3]);
-            if (salt.length < 16 || expectedHash.length != KEY_BITS / 8) {
+            salt = Base64.getDecoder().decode(parts[2]);
+            expectedHash = Base64.getDecoder().decode(parts[3]);
+            if (salt.length != SALT_BYTES || expectedHash.length != KEY_BITS / 8) {
                 return false;
             }
-            byte[] actualHash = deriveKey(password, salt, iterations);
+            actualHash = deriveKey(password, salt, iterations);
             return MessageDigest.isEqual(expectedHash, actualHash);
         } catch (IllegalArgumentException e) {
             return false;
+        } finally {
+            if (salt != null) Arrays.fill(salt, (byte) 0);
+            if (expectedHash != null) Arrays.fill(expectedHash, (byte) 0);
+            if (actualHash != null) Arrays.fill(actualHash, (byte) 0);
         }
     }
 
