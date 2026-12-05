@@ -95,20 +95,28 @@ public class Settings {
             JButton addButton = new JButton("Добавить");
             addButton.addActionListener(e1 -> {
                 String username = JOptionPane.showInputDialog(usersFrame, "Введите имя пользователя:");
-                String login = JOptionPane.showInputDialog(usersFrame, "Придумайте пароль:");
+                JPasswordField passwordField = new JPasswordField(18);
+                int passwordResult = JOptionPane.showConfirmDialog(usersFrame, passwordField,
+                        "Придумайте пароль", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
                 String role = (String) JOptionPane.showInputDialog(usersFrame, "Выберите роль:",
                         "Роль", JOptionPane.QUESTION_MESSAGE, null,
                         new String[]{"Administrator", "User"}, "User");
-                if (username != null && login != null && role != null) {
+                char[] password = passwordField.getPassword();
+                if (username != null && passwordResult == JOptionPane.OK_OPTION
+                        && password.length > 0 && role != null) {
                     try {
-                        usersDB.createUser(username, login, role);
+                        usersDB.createUser(username, password, role);
                         JOptionPane.showMessageDialog(usersFrame, "Пользователь добавлен.");
                         usersFrame.dispose();
                         usersSettings().actionPerformed(e); // Обновить список
                     } catch (SQLException ex) {
                         JOptionPane.showMessageDialog(usersFrame, "Ошибка при добавлении пользователя: " + ex.getMessage(),
                                 "Ошибка", JOptionPane.ERROR_MESSAGE);
+                    } finally {
+                        java.util.Arrays.fill(password, '\\0');
                     }
+                } else {
+                    java.util.Arrays.fill(password, '\\0');
                 }
             });
             JButton editButton = new JButton("Изменить");
