@@ -13,6 +13,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Scanner;
+import java.util.Arrays;
 
 import Kass.CashierDB;
 
@@ -83,17 +84,18 @@ public class App {
 
 
         UsersDB users = new UsersDB(connection);
-        List<UsersDB.User> usersList = users.getAllUsers();
 
         int result = JOptionPane.showConfirmDialog(null, panel, "Авторизация сотрудника",
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
 
         if (result == JOptionPane.OK_OPTION) {
             String login = fieldLogin.getText();
-            String password = new String(fieldPassword.getPassword());
-
-            return usersList.stream().anyMatch(emp ->
-                    emp.username.equals(login) && emp.password.equals(password));
+            char[] password = fieldPassword.getPassword();
+            try {
+                return users.authenticate(login, password);
+            } finally {
+                Arrays.fill(password, '\\0');
+            }
         }
         return false;
     }
