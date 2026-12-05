@@ -113,10 +113,10 @@ public class Settings {
                         JOptionPane.showMessageDialog(usersFrame, "Ошибка при добавлении пользователя: " + ex.getMessage(),
                                 "Ошибка", JOptionPane.ERROR_MESSAGE);
                     } finally {
-                        java.util.Arrays.fill(password, '\\0');
+                        java.util.Arrays.fill(password, '\0');
                     }
                 } else {
-                    java.util.Arrays.fill(password, '\\0');
+                    java.util.Arrays.fill(password, '\0');
                 }
             });
             JButton editButton = new JButton("Изменить");
